@@ -10,33 +10,24 @@ const pool = new Pool({
   password: process.env.DB_PASSWORD,
   database: "postgres",
   port: 5432,
-  connectionTimeoutMillis: 2000,
 });
 
 // An idle client dropped by Postgres emits "error"; unhandled, it kills the process.
 pool.on("error", (err) => console.error("postgres:", err.message));
 
-// Fail fast: Redis is not allowed to stall requests while it is down.
-const redis = new Redis({
-  host: process.env.REDIS_HOST,
-  port: 6379,
-  maxRetriesPerRequest: 1,
-  commandTimeout: 500,
-});
-redis.on("error", (err) => console.error("redis:", err.message));
+const redis = new Redis({ host: process.env.REDIS_HOST, port: 6379 });
 
 app.get("/api/users", async (req, res) => {
   try {
-    // pool.query releases the client on both success and failure
-    const result = await pool.query("SELECT NOW()");
+    const db = await pool.connect();
+    const result = await db.query("SELECT NOW()");
+    db.release();
 
-    // best effort: last_call is bookkeeping, not part of the response
-    redis.set("last_call", Date.now()).catch((err) => console.error("redis:", err.message));
-
+    await redis.set("last_call", Date.now());
     res.json({ ok: true, time: result.rows[0] });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ ok: false, error: "internal error" });
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 
@@ -45,11 +36,15 @@ app.get("/status", (req, res) => {
   res.json({ status: "ok" });
 });
 
-// Readiness: dependencies are reachable. Only Postgres decides the status code.
+// Readiness: the database is reachable
 app.get("/ready", async (req, res) => {
-  const [db, cache] = await Promise.allSettled([pool.query("SELECT 1"), redis.ping()]);
-  const state = (r) => (r.status === "fulfilled" ? "up" : "down");
-  res.status(db.status === "fulfilled" ? 200 : 503).json({ postgres: state(db), redis: state(cache) });
+  try {
+    await pool.query("SELECT 1");
+    res.json({ postgres: "up" });
+  } catch (err) {
+    console.error(err);
+    res.status(503).json({ postgres: "down" });
+  }
 });
 
 const server = app.listen(3000, () => console.log("API running on 3000"));
