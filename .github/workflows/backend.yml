@@ -2,10 +2,10 @@ name: backend
 
 on:
   pull_request:
-    paths: ["src/problem4/backend/**", ".github/workflows/*backend*.yml"]
+    paths: ["src/problem4/backend/**", ".github/workflows/*backend*.yml", ".github/workflows/checks.yml"]
   push:
     branches: [main]
-    paths: ["src/problem4/backend/**", ".github/workflows/*backend*.yml"]
+    paths: ["src/problem4/backend/**", ".github/workflows/*backend*.yml", ".github/workflows/checks.yml"]
   workflow_dispatch:
     inputs:
       sha:
@@ -29,10 +29,15 @@ jobs:
         with:
           node-version: 22
       - run: npm test
-      - run: shellcheck deploy/deploy.sh
+
+  checks:
+    if: ${{ !inputs.sha }}
+    uses: ./.github/workflows/checks.yml
+    with:
+      app: backend
 
   publish:
-    needs: test
+    needs: [test, checks]
     # skipped until the AWS variables exist, so the repo stays green without an account
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.BUILD_ROLE_ARN != ''
     runs-on: ubuntu-24.04
