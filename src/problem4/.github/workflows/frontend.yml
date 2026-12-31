@@ -1,0 +1,88 @@
+name: frontend
+
+on:
+  pull_request:
+    paths: ["src/problem4/frontend/**", ".github/workflows/*frontend*.yml"]
+  push:
+    branches: [main]
+    paths: ["src/problem4/frontend/**", ".github/workflows/*frontend*.yml"]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit SHA to redeploy (rollback). Empty = build the current commit."
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: ${{ !inputs.sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: src/problem4/frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm test
+
+  publish:
+    needs: test
+    # skipped until the AWS variables exist, so the repo stays green without an account
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.BUILD_ROLE_ARN != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Build package
+        working-directory: src/problem4/frontend
+        run: |
+          npm run build
+          tar -czf dist.tgz -C dist .
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.BUILD_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upload once, never overwrite
+        working-directory: src/problem4/frontend
+        env:
+          BUCKET: ${{ vars.ARTIFACT_BUCKET }}
+        run: |
+          key="frontend/$GITHUB_SHA/dist.tgz"
+          if aws s3api head-object --bucket "$BUCKET" --key "$key" >/dev/null 2>&1; then
+            echo "$key already published"
+          else
+            aws s3 cp dist.tgz "s3://$BUCKET/$key"
+          fi
+
+  staging:
+    needs: publish
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && vars.BUILD_ROLE_ARN != '' && (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && inputs.sha)) }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-frontend.yml
+    with:
+      environment: staging
+      sha: ${{ inputs.sha || github.sha }}
+
+  production:
+    needs: staging
+    if: ${{ !cancelled() && needs.staging.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-frontend.yml
+    with:
+      environment: production # required reviewers are set on this GitHub environment
+      sha: ${{ inputs.sha || github.sha }}
