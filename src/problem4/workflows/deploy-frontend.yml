@@ -1,0 +1,62 @@
+name: deploy-frontend
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      sha:
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.APP_URL }}
+    concurrency:
+      group: frontend-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      SHA: ${{ inputs.sha }}
+      ARTIFACTS: ${{ vars.ARTIFACT_BUCKET }}
+      SITE: ${{ vars.SITE_BUCKET }}
+      DISTRIBUTION: ${{ vars.DISTRIBUTION_ID }}
+      APP_URL: ${{ vars.APP_URL }}
+      API_URL: ${{ vars.API_URL }}
+    steps:
+      - name: Validate SHA
+        run: '[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "full 40-char SHA required"; exit 1; }'
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Fetch the build and add environment config
+        run: |
+          mkdir dist
+          aws s3 cp "s3://$ARTIFACTS/frontend/$SHA/dist.tgz" - | tar -xzf - -C dist
+          jq -nc --arg apiUrl "$API_URL" '{apiUrl: $apiUrl}' > dist/config.json
+
+      - name: Upload, assets first
+        run: |
+          # old assets are kept: open tabs may still ask for them
+          aws s3 sync dist/assets "s3://$SITE/assets" --cache-control "public,max-age=31536000,immutable"
+          for f in config.json version.txt index.html; do
+            aws s3 cp "dist/$f" "s3://$SITE/$f" --cache-control "no-cache"
+          done
+
+      - name: Invalidate CloudFront
+        run: |
+          id=$(aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" \
+            --paths /index.html /config.json /version.txt / --query Invalidation.Id --output text)
+          aws cloudfront wait invalidation-completed --distribution-id "$DISTRIBUTION" --id "$id"
+
+      - name: Smoke test
+        run: |
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors "$APP_URL/version.txt" | grep -x "$SHA"
+          curl -fsS -o /dev/null "$APP_URL/index.html"
