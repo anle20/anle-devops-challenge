@@ -17,6 +17,7 @@ In order: **customer funds and balances**, account takeover, customer data, avai
 | 4 | One IAM role per workload through EKS Pod Identity; pods cannot reach the node's instance metadata | One compromised pod gaining every permission |
 | 5 | Database credentials in Secrets Manager with rotation; nothing in Git or images | Leaked long-lived credentials |
 | 6 | Private EKS API endpoint, reached through VPN or SSM; access entries with RBAC; no SSH | Cluster takeover from the internet |
+| - | Pod Security Admission: `enforce: restricted` on application namespaces (non-root, no privilege escalation, capabilities dropped, `RuntimeDefault` seccomp) | A compromised or careless workload taking over its node |
 | - | Every request is authorized against the caller's own account; balance changes are append-only ledger entries written in a transaction | Reading or moving another user's funds; untraceable changes |
 | 7 | CloudTrail to an S3 bucket with Object Lock, in a separate log account | An attacker erasing evidence |
 
@@ -37,6 +38,7 @@ If I had to launch in a hurry, 1 and 8 are the first two I would pull forward.
 | Left out | Why acceptable for now | Revisit when |
 |---|---|---|
 | Service mesh mTLS between pods | NetworkPolicy and private subnets limit reach; a mesh is a lot to operate | Compliance requires it, or more teams share the cluster |
+| Kyverno (policy engine) | PSA is built in and covers pod hardening; Kyverno is another controller to run, and a broken webhook can block deployments | We need to allow only our ECR images, verify image signatures or require resource limits |
 | Shield Advanced | Shield Standard, CloudFront and rate limits cover basic DDoS; Advanced has a high fixed fee | Attacks occur, or volume justifies the cost |
 | Egress filtering (Network Firewall) | Cost and rule maintenance; GuardDuty flags known bad destinations | Before holding significant funds, or after any incident |
 | Full landing zone (Control Tower, shared services and network accounts) | Five accounts are enough at this size and can be set up by hand or with Terraform | More teams, or many accounts to create |
