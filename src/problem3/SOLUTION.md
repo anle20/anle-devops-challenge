@@ -20,11 +20,12 @@ Smaller hardening: lockfile with `npm ci`, non-root container user, graceful shu
 
 ## How this was verified
 
-The API, nginx 1.24, Postgres 16 and Redis were run directly on Linux (not through Compose), because the images could not be pulled in that environment. `docker compose config` passes.
+**With Docker Compose** (`docker compose up --build`): image build, healthchecks and startup order, `/api/users` and `/ready` through nginx, `max_connections = 20` from `init.sql`, a Postgres restart, and recreating the `api` container (nginx resolves the new address).
+
+**Outside Compose** (API, nginx 1.24, Postgres 16 and Redis run directly on Linux):
 
 - Bugs 1, 2 and 3 were reproduced on the original code.
-- After the fix: Postgres restart, Postgres down and back, Redis down and back, SIGTERM, and 2000 requests at concurrency 100 (all 200).
-- Not tested at runtime: image build, Compose healthchecks and startup order, `init.sql` mounting, the nginx `resolver`.
+- After the fix: Postgres down and back, Redis down and back, SIGTERM, and 2000 requests at concurrency 100 (all 200).
 
 ## Monitoring and alerts I would add
 
