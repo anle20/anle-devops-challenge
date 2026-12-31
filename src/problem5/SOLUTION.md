@@ -73,15 +73,6 @@ A shared services account (ECR, CI/CD) can be added when more teams need it.
 - **Public ALB:** restricted by change 2. A private ALB with CloudFront VPC origins is the alternative to evaluate.
 - **NAT egress is open:** see egress filtering above.
 
-## Facts I would need
-
-| Question | How I would get it | Assumed meanwhile |
-|---|---|---|
-| Which regulator and compliance standard apply? | Legal and compliance team | No certification needed at launch; keep audit logs 1 year |
-| Do we hold crypto private keys? | Product and founders | No. Custody is out of scope and would need its own design |
-| Is there a data residency rule? | Legal | Data may stay in Singapore |
-| What personal data is stored? | Data inventory with developers | Email and account identifiers only, no KYC documents |
-| Who is on call for alerts? | Engineering lead | A small rota exists |
 
 ## Not verified
 
