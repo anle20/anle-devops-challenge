@@ -1,0 +1,70 @@
+name: deploy-backend
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      sha:
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.APP_URL }}
+    concurrency:
+      group: backend-${{ inputs.environment }}
+      cancel-in-progress: false # never kill a half-finished deploy
+    env:
+      SHA: ${{ inputs.sha }}
+      BUCKET: ${{ vars.ARTIFACT_BUCKET }}
+      TARGET: ${{ inputs.environment }}
+    steps:
+      - name: Validate SHA
+        run: '[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "full 40-char SHA required"; exit 1; }'
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Rolling deploy through SSM, one instance at a time
+        run: |
+          params=$(jq -nc --arg sha "$SHA" --arg b "$BUCKET" '{commands: [
+            "set -e",
+            "aws s3 cp s3://\($b)/backend/\($sha)/deploy.sh /tmp/deploy-\($sha).sh",
+            "bash /tmp/deploy-\($sha).sh \($sha) \($b)"
+          ], executionTimeout: ["600"]}')
+          id=$(aws ssm send-command \
+            --document-name AWS-RunShellScript \
+            --targets "Key=tag:App,Values=backend-$TARGET" \
+            --max-concurrency 1 --max-errors 0 \
+            --parameters "$params" \
+            --query Command.CommandId --output text)
+
+          while :; do
+            sleep 10
+            read -r status targets < <(aws ssm list-commands --command-id "$id" \
+              --query 'Commands[0].[Status,TargetCount]' --output text)
+            echo "status=$status instances=$targets"
+            case "$status" in
+              Pending|InProgress|Cancelling) ;;
+              *) break ;;
+            esac
+          done
+
+          aws ssm list-command-invocations --command-id "$id" --details \
+            --query 'CommandInvocations[].[InstanceId,Status,CommandPlugins[0].Output]' --output text
+          # SSM reports Success when the tag matches no instance
+          [ "$status" = Success ] && [ "$targets" -gt 0 ]
+
+      - name: Smoke test through the load balancer
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors "$APP_URL/healthz" | grep "\"version\":\"$SHA\""
