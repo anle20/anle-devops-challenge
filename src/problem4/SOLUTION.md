@@ -21,10 +21,20 @@ The apps here are minimal stand-ins so the pipelines have something real to test
 ## How it works
 
 ```
-PR          : test (+ shellcheck for the deploy script)
-push main   : test -> publish to S3 (by commit SHA) -> staging -> approval -> production
+PR          : test + checks
+push main   : test + checks -> publish to S3 (by commit SHA) -> staging -> approval -> production
 manual run  : with a SHA: skip the build, redeploy that package to staging, then production
 ```
+
+`checks.yml` is shared by both pipelines. Publishing is blocked if any check fails.
+
+| Job | Tool | Fails on |
+|---|---|---|
+| lint | ESLint, ShellCheck, actionlint | Any lint error |
+| secrets | Gitleaks over the full history | Any secret found |
+| trivy | Trivy filesystem scan: dependencies, secrets, misconfiguration | HIGH or CRITICAL with a fix available |
+
+Gitleaks, Trivy and actionlint are downloaded as pinned versions and verified by SHA-256, without third-party actions. Trivy's action tags and releases were compromised in March 2026 ([advisory](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)). The cost is that versions and checksums are updated by hand.
 
 - **Build once:** a package is uploaded once per SHA and never overwritten. Frontend settings are written to `config.json` at deploy time, so staging and production get the same build.
 - **No stored keys:** GitHub OIDC assumes a role. Actions are pinned to commit SHAs.
@@ -52,7 +62,8 @@ Both pipelines share the environment names, so `APP_URL` and `DEPLOY_ROLE_ARN` c
 
 ## What I verified, and what I did not
 
-- `actionlint` and `shellcheck` pass, unit tests pass.
+- ESLint, `actionlint`, `shellcheck` and unit tests pass. Gitleaks finds no leaks in the history.
+- Trivy secret and misconfiguration scans pass. Its vulnerability scan could not run locally (database download blocked); `npm audit` reports 0 vulnerabilities.
 - `deploy.sh` was run with stubbed `aws`, `systemctl` and `curl`: success, failed health check with rollback, pruning.
 - Nothing has run against AWS. SSM, ALB, S3, CloudFront and OIDC steps are untested.
 
@@ -64,4 +75,4 @@ Both pipelines share the environment names, so `APP_URL` and `DEPLOY_ROLE_ARN` c
 | Blue/green or Auto Scaling instance refresh | Rolling in place is simpler. New instances from an ASG would need user data that pulls the current SHA |
 | Fleet-wide rollback | A failure on instance N leaves earlier ones on the new version: redeploy the old SHA |
 | Database migrations | No database here. They would be a separate, backward-compatible step |
-| Dependency and secret scanning | The sample apps have no dependencies. I would enable Dependabot and secret scanning |
+| SAST, image scanning, scheduled rescans | No container images here. I would add CodeQL, Dependabot and GitHub push protection |
