@@ -16,7 +16,6 @@ services:
     environment:
       - DB_HOST=postgres
       - DB_PASSWORD=${POSTGRES_PASSWORD:-postgres}
-      - DB_POOL_MAX=10
       - REDIS_HOST=redis
     depends_on:
       postgres:

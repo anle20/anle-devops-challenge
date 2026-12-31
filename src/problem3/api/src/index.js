@@ -10,10 +10,7 @@ const pool = new Pool({
   password: process.env.DB_PASSWORD,
   database: "postgres",
   port: 5432,
-  max: Number(process.env.DB_POOL_MAX || 10),
   connectionTimeoutMillis: 2000,
-  query_timeout: 3000,
-  statement_timeout: 3000,
 });
 
 // An idle client dropped by Postgres emits "error"; unhandled, it kills the process.
