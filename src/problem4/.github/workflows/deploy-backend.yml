@@ -22,11 +22,13 @@ jobs:
       cancel-in-progress: false # never kill a half-finished deploy
     env:
       SHA: ${{ inputs.sha }}
-      BUCKET: ${{ vars.ARTIFACT_BUCKET }}
+      REPOSITORY: ${{ vars.ECR_REPOSITORY_URI }}
       TARGET: ${{ inputs.environment }}
     steps:
       - name: Validate SHA
         run: '[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "full 40-char SHA required"; exit 1; }'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
@@ -35,10 +37,11 @@ jobs:
 
       - name: Rolling deploy through SSM, one instance at a time
         run: |
-          params=$(jq -nc --arg sha "$SHA" --arg b "$BUCKET" '{commands: [
+          # the script travels with the command; the image comes from ECR
+          params=$(jq -nc --arg script "$(base64 -w0 src/problem4/backend/deploy/deploy.sh)" --arg image "$REPOSITORY:$SHA" '{commands: [
             "set -e",
-            "aws s3 cp s3://\($b)/backend/\($sha)/deploy.sh /tmp/deploy-\($sha).sh",
-            "bash /tmp/deploy-\($sha).sh \($sha) \($b)"
+            "echo \($script) | base64 -d > /tmp/deploy.sh",
+            "bash /tmp/deploy.sh \($image)"
           ], executionTimeout: ["600"]}')
           id=$(aws ssm send-command \
             --document-name AWS-RunShellScript \

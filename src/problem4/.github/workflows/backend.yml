@@ -36,45 +36,60 @@ jobs:
     with:
       app: backend
 
-  publish:
+  image:
     needs: [test, checks]
-    # skipped until the AWS variables exist, so the repo stays green without an account
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.BUILD_ROLE_ARN != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
+    env:
+      # same pin as checks.yml
+      TRIVY_VERSION: 0.77.0
+      TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+      IMAGE: ${{ vars.ECR_REPOSITORY_URI || 'backend' }}:${{ github.sha }}
+      # push only from main, and only once the AWS variables exist
+      PUSH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.BUILD_ROLE_ARN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      - name: Build package
-        working-directory: src/problem4/backend
+
+      - name: Build
+        run: docker build --pull --build-arg VERSION="$GITHUB_SHA" -t "$IMAGE" src/problem4/backend
+
+      - name: Scan the image
         run: |
-          echo "$GITHUB_SHA" > VERSION
-          tar -czf app.tgz src package.json VERSION
+          curl -fsSLo /tmp/trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "$TRIVY_SHA256  /tmp/trivy.tar.gz" | sha256sum -c
+          tar -xzf /tmp/trivy.tar.gz -C /tmp trivy
+          /tmp/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
+
+      - name: Smoke test the container
+        run: |
+          docker run -d --name smoke -p 3000:3000 "$IMAGE"
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/healthz | grep "\"version\":\"$GITHUB_SHA\"" \
+            || { docker logs smoke; exit 1; }
+
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        if: env.PUSH == 'true'
         with:
           role-to-assume: ${{ vars.BUILD_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-      - name: Upload once, never overwrite
-        working-directory: src/problem4/backend
-        env:
-          BUCKET: ${{ vars.ARTIFACT_BUCKET }}
+
+      - name: Push the scanned image, never overwrite
+        if: env.PUSH == 'true'
         run: |
-          key="backend/$GITHUB_SHA/app.tgz"
-          if aws s3api head-object --bucket "$BUCKET" --key "$key" >/dev/null 2>&1; then
-            echo "$key already published"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${IMAGE%%/*}"
+          if aws ecr describe-images --repository-name "${ECR_REPOSITORY_URI#*/}" --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+            echo "$IMAGE already published"
           else
-            aws s3 cp app.tgz "s3://$BUCKET/$key"
+            docker push "$IMAGE"
           fi
-          aws s3 cp deploy/deploy.sh "s3://$BUCKET/backend/$GITHUB_SHA/deploy.sh"
+        env:
+          ECR_REPOSITORY_URI: ${{ vars.ECR_REPOSITORY_URI }}
 
   staging:
-    needs: publish
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && vars.BUILD_ROLE_ARN != '' && (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && inputs.sha)) }}
+    needs: image
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && vars.BUILD_ROLE_ARN != '' && (needs.image.result == 'success' || (needs.image.result == 'skipped' && inputs.sha)) }}
     permissions:
       contents: read
       id-token: write
