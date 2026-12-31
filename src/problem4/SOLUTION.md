@@ -1,13 +1,5 @@
 # Problem 4: Ship It Twice
 
-Workflows are in `src/problem4/.github/workflows/`, following the challenge template. GitHub only runs workflows from the repository root, so they do not run from here. Their paths already assume the root location. To run them:
-
-```bash
-mkdir -p .github/workflows && cp src/problem4/.github/workflows/*.yml .github/workflows/
-```
-
-The apps here are minimal stand-ins so the pipelines have something real to test and package.
-
 ## Assumptions
 
 | Assumption | Why |
