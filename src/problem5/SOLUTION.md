@@ -39,7 +39,32 @@ If I had to launch in a hurry, 1 and 8 are the first two I would pull forward.
 | Service mesh mTLS between pods | NetworkPolicy and private subnets limit reach; a mesh is a lot to operate | Compliance requires it, or more teams share the cluster |
 | Shield Advanced | Shield Standard, CloudFront and rate limits cover basic DDoS; Advanced has a high fixed fee | Attacks occur, or volume justifies the cost |
 | Egress filtering (Network Firewall) | Cost and rule maintenance; GuardDuty flags known bad destinations | Before holding significant funds, or after any incident |
-| Full multi-account landing zone | Separate production and log accounts are enough at this size | More teams or environments |
+| Full landing zone (Control Tower, shared services and network accounts) | Five accounts are enough at this size and can be set up by hand or with Terraform | More teams, or many accounts to create |
+
+## Account structure
+
+![AWS Organizations layout](organization.png)
+
+An account is the strongest isolation boundary AWS offers, so production, logs and security tooling are separated.
+
+| Account | Holds | Why separate |
+|---|---|---|
+| Management | Organizations, billing, IAM Identity Center | No workloads: service control policies do not apply to it |
+| Log archive | CloudTrail and VPC Flow Logs in S3 with Object Lock | Compromising production must not allow deleting the evidence |
+| Security | GuardDuty, Security Hub | One place for findings, managed outside the workloads |
+| Production | The Problem 1 platform | Limits the blast radius |
+| Non-production | Dev and staging | Experiments cannot touch real funds or data |
+
+**Service control policies** set the maximum permissions of member accounts; they grant nothing by themselves.
+
+- Deny stopping or deleting CloudTrail, and disabling GuardDuty.
+- Deny leaving the organization.
+- Deny regions we do not use, with exemptions for global services. `us-east-1` stays allowed for CloudFront certificates and WAF.
+- Deny root user actions in member accounts.
+
+**Access:** people sign in through IAM Identity Center with MFA and get temporary credentials. No IAM users. Production access is read-only by default.
+
+A shared services account (ECR, CI/CD) can be added when more teams need it.
 
 ## Accepted as it stands
 
